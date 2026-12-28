@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Foto de Astros · Luna y Sol</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#0c161c;color:#e9f1f4;--gold:#ffbe58;--moon:#99dcff}*{box-sizing:border-box}body{max-width:850px;margin:auto;padding:clamp(14px,3vw,36px)}h1{font:500 clamp(32px,6vw,52px)/1.05 Georgia,serif;margin:0}header{margin-bottom:18px}header p{color:#afc2c8;margin:6px 0}fieldset,details,.sky{border:1px solid #354953;border-radius:14px;background:#132129}fieldset,details{padding:14px;margin:12px 0}legend{color:#a9c4d1;padding:0 5px}button,input,select{font:inherit;border-radius:8px;padding:9px 12px;color:inherit;background:#1d303a;border:1px solid #526770;min-height:44px;max-width:100%}button{cursor:pointer;font-weight:600}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #ffcc70}button:disabled{opacity:.6}.primary{background:#ffd18a;border-color:#ffd18a;color:#271b08}.row{display:flex;align-items:end;flex-wrap:wrap;gap:9px}label{display:grid;gap:4px;color:#c3d6dc}label input{color:#fff}.sky{position:relative;overflow:hidden;margin-top:14px;height:clamp(260px,46svh,480px);background:linear-gradient(#0a1923,#162f3b)}canvas,video{width:100%;height:100%;position:absolute;inset:0}video{object-fit:cover}#mode{position:absolute;top:8px;left:10px;background:#0b171feb;color:white;padding:3px 9px;border-radius:5px;font-size:.83rem}.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.card{background:#132129;border:1px solid #354953;border-radius:10px;padding:10px 14px}.card b{display:block}.card:first-child b{color:var(--gold)}.card:last-child b{color:var(--moon)}small,.note{color:#bed0d6;font-size:.9rem}.note{margin:6px 0}summary{cursor:pointer;font-weight:600}input[type=number]{width:9em}input[type=range]{padding:0}#msg,#locmsg{margin:6px 0;color:#ffe1ab}a{color:#99dcff}@media(max-width:450px){.card{padding:9px;font-size:.92rem}.row button{flex-grow:1}}
+</style></head><body><header><h1>Foto de Astros</h1><p>Planificador fotográfico de la Luna y el Sol</p></header>
+<div class="row"><label>Fecha y hora de la toma<input id="when" type="datetime-local" required></label><button id="now">Ahora</button></div>
+<label style="margin-top:10px">Recorrer las horas del día<input id="timeline" aria-label="Minuto del día" type="range" min="0" max="1439" step="1"></label><p class="note" id="zone"></p>
+<div class="sky"><video id="video" muted autoplay playsinline hidden></video><canvas id="sky" aria-label="Trayectorias y posiciones del Sol y la Luna"></canvas><span id="mode">Mapa del cielo</span></div>
+<div class="cards"><div class="card"><b>Sol</b><span id="sun"></span></div><div class="card"><b>Luna</b><span id="moon"></span></div></div>
+<p class="note" id="hint"></p>
+<div class="row"><button id="start" class="primary">Activar cámara</button><button id="switchCam" hidden>Cambiar cámara</button><button id="stop" hidden>Apagar cámara</button></div><p role="status" id="msg"></p>
+<fieldset><legend>Lugar de la toma</legend><div class="row"><label>Latitud<input type="number" id="lat" min="-90" max="90" value="4.4389" step="any"></label><label>Longitud<input type="number" id="lon" min="-180" max="180" value="-75.2322" step="any"></label><button id="gps">Usar mi ubicación</button></div><p role="status" id="locmsg">Punto inicial aproximado de Ibagué, Colombia.</p></fieldset>
+<div class="row"><button id="save">Guardar la toma en mi calendario (.ics)</button></div>
+<details><summary>Ajustes de realidad aumentada</summary><p class="note">Para alinear los marcadores con el paisaje, ajusta el rumbo con una referencia conocida. El campo visual depende de la lente y del recorte de la imagen.</p><div class="row"><label>Corrección de rumbo (°)<input id="offset" type="number" value="0" min="-180" max="180"></label><label>Campo visual del lado corto (°)<input id="fov" type="number" min="20" max="120" value="55"></label></div></details>
+<p class="note">Alturas geométricas sobre el horizonte. Montañas, edificios y refracción pueden cambiar dónde verás aparecer un astro. Las posiciones son aproximadas.</p>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), R=Math.PI/180;
+const sin=x=>Math.sin(x*R), cos=x=>Math.cos(x*R), atan=(y,x)=>Math.atan2(y,x)/R;
+const wrap=x=>(x%360+360)%360;
+function orbit(mean,ecc,axis){
+ const m=wrap(mean)*R;let E=m;
+ for(let i=0;i<5;i++)E-=(E-ecc*Math.sin(E)-m)/(1-ecc*Math.cos(E));
+ const x=axis*(Math.cos(E)-ecc),y=axis*Math.sqrt(1-ecc*ecc)*Math.sin(E);
+ return [atan(y,x),Math.hypot(x,y)];
+}
+// Low-precision elements and lunar perturbations, Paul Schlyter (stjarnhimlen.se/comp/ppcomp.html).
+function skyAt(ms,lat,lon){
+ const jd=ms/86400000+2440587.5,d=jd-2451543.5;
+ const ws=282.9404+0.0000470935*d,msun=356.0470+0.9856002585*d;
+ const [vs,rs]=orbit(msun,0.016709-0.000000001151*d,1);
+ const n=125.1228-0.0529538083*d,w=318.0634+0.1643573223*d,m=115.3654+13.0649929509*d;
+ const [v,rm]=orbit(m,0.0549,60.2666),u=v+w,inc=5.1454;
+ const x=cos(n)*cos(u)-sin(n)*sin(u)*cos(inc),y=sin(n)*cos(u)+cos(n)*sin(u)*cos(inc);
+ const lm=n+w+m,D=lm-ws-msun,F=lm-n;
+ const l=atan(y,x)-1.274*sin(m-2*D)+.658*sin(2*D)-.186*sin(msun)-.059*sin(2*m-2*D)-.057*sin(m-2*D+msun)+.053*sin(m+2*D)+.046*sin(2*D-msun)+.041*sin(m-msun)-.035*sin(D)-.031*sin(m+msun)-.015*sin(2*F-2*D)+.011*sin(m-4*D);
+ const b=atan(sin(u)*sin(inc),Math.hypot(x,y))-.173*sin(F-2*D)-.055*sin(m-F-2*D)-.046*sin(m+F-2*D)+.033*sin(F+2*D)+.017*sin(2*m+F);
+ const eps=23.4393-.0000003563*d,theta=wrap(280.46061837+360.98564736629*(jd-2451545)+lon);
+ function horizontal(L,B,r){
+   const X=r*cos(B)*cos(L),ye=r*cos(B)*sin(L),ze=r*sin(B),Y=ye*cos(eps)-ze*sin(eps),Z=ye*sin(eps)+ze*cos(eps);
+   const rad=1/Math.sqrt(1-.00669438*sin(lat)**2);
+   const localX=X*cos(theta)+Y*sin(theta)-rad*cos(lat),localZ=Z-rad*(1-.00669438)*sin(lat);
+   const east=-X*sin(theta)+Y*cos(theta),north=localZ*cos(lat)-localX*sin(lat),up=localX*cos(lat)+localZ*sin(lat),h=Math.hypot(east,north,up);
+   return {az:wrap(atan(east,north)),alt:atan(up,Math.hypot(east,north)),vec:[east/h,north/h,up/h]};
+ }
+ return [horizontal(vs+ws,0,rs*23454.8),horizontal(l,b,rm-.58*cos(m-2*D)-.46*cos(2*D))];
+}
+const cvs=el('sky'),ctx=cvs.getContext('2d'),vid=el('video');
+const names=['Sol','Luna'],colors=['#ffbe58','#99dcff'],dirs=['N','NE','E','SE','S','SO','O','NO'];
+const fmt=n=>n.toLocaleString('es-CO',{maximumFractionDigits:1});
+const heading=a=>fmt(a)+'° '+dirs[Math.round(a/45)%8];
+let track=[],bodies=[],selected,trackKey='',stream=null,front=false,pose=null,token=0,active=false,poseTimer,frame=0;
+function now(){const t=new Date();el('when').value=new Date(t-t.getTimezoneOffset()*60000).toISOString().slice(0,16);update()}
+function update(){
+ const la=el('lat').valueAsNumber,lo=el('lon').valueAsNumber,t=new Date(el('when').value);selected=t;
+ if(!Number.isFinite(+t)||!Number.isFinite(la)||!Number.isFinite(lo)||Math.abs(la)>90||Math.abs(lo)>180){track=[];bodies=[];el('sun').textContent=el('moon').textContent='Revisa fecha y coordenadas';el('save').disabled=true;draw();return}
+ el('timeline').value=t.getHours()*60+t.getMinutes();el('save').disabled=false; bodies=skyAt(+t,la,lo);
+ const day=new Date(t);day.setHours(0,0,0,0);const key=[+day,la,lo].join('/');
+ if(key!==trackKey||!track.length){trackKey=key;track=[];const end=new Date(day);end.setDate(end.getDate()+1);for(let ts=+day;ts<=+end;ts+=300000)track.push(skyAt(ts,la,lo))}
+ bodies.forEach((p,i)=>{el(i?'moon':'sun').textContent=heading(p.az)+' · '+fmt(p.alt)+'° de altura'+(p.alt<0?' · Bajo el horizonte':'')});
+ el('zone').textContent='Hora del teléfono · '+Intl.DateTimeFormat().resolvedOptions().timeZone;draw()
+}
+function basis(a,b,g){
+ return [[cos(a)*cos(g)-sin(a)*sin(b)*sin(g),sin(a)*cos(g)+cos(a)*sin(b)*sin(g),-cos(b)*sin(g)],[-sin(a)*cos(b),cos(a)*cos(b),sin(b)],[cos(a)*sin(g)+sin(a)*sin(b)*cos(g),sin(a)*sin(g)-cos(a)*sin(b)*cos(g),cos(b)*cos(g)]];
+}
+const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+function draw(){
+ const W=cvs.clientWidth,H=cvs.clientHeight;if(!W||!H)return;
+ const scale=Math.min(window.devicePixelRatio||1,2);
+ if(cvs.width!==Math.round(W*scale)||cvs.height!==Math.round(H*scale)){cvs.width=Math.round(W*scale);cvs.height=Math.round(H*scale)}
+ ctx.setTransform(scale,0,0,scale,0,0);ctx.clearRect(0,0,W,H);
+ const ar=!!(stream&&pose);vid.hidden=!ar;
+ el('mode').textContent=ar?'Realidad aumentada · hora elegida':'Mapa del cielo';
+ el('hint').textContent=ar?'Las curvas muestran el recorrido del día. Apunta hacia el rumbo indicado para encontrar cada marcador.':'Vista desde arriba. El borde es el horizonte y el centro está sobre tu cabeza. Las curvas muestran el recorrido visible del día.';
+ const cx=W/2,cy=H/2+7,r=Math.min(W/2-28,H/2-32);
+ ctx.font='bold 14px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+ function ring(x,y,radius){ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.stroke()}
+ if(!ar){ctx.strokeStyle='#536b79';ctx.lineWidth=1;[1,2/3,1/3].forEach(v=>ring(cx,cy,r*v));ctx.fillStyle='#d4e4ea';
+ [['N',0,-1],['E',1,0],['S',0,1],['O',-1,0]].forEach(([t,x,y])=>ctx.fillText(t,cx+(r+13)*x,cy+(r+13)*y))}
+ const angle=screen.orientation?.angle??window.orientation??0;
+ const mat=ar?basis(pose.a-(Number(el('offset').value)||0),pose.b,pose.g):null;
+ const f=Math.min(W,H)/2/Math.tan(Math.max(20,Math.min(120,Number(el('fov').value)||55))*R/2);
+ function project(p){
+   if(p.alt<0)return null;
+   if(!ar){const rr=r*(90-p.alt)/90;return [cx+rr*sin(p.az),cy-rr*cos(p.az)]}
+   const x=dot(mat[0],p.vec),y=dot(mat[1],p.vec),z=dot(mat[2],p.vec)*(front?1:-1);
+   if(z<.06)return null;
+   const sx=(x*cos(angle)-y*sin(angle))*(front?-1:1),sy=x*sin(angle)+y*cos(angle);
+   return [W/2+f*sx/z,H/2-f*sy/z];
+ }
+ for(let j=0;j<2;j++){
+   ctx.strokeStyle=colors[j];ctx.lineWidth=2;ctx.setLineDash(j?[4,4]:[]);ctx.beginPath();let prior=false;
+   for(const sample of track){const xy=project(sample[j]);if(!xy){prior=false;continue}if(prior)ctx.lineTo(...xy);else ctx.moveTo(...xy);prior=true}ctx.stroke();ctx.setLineDash([]);
+   const pt=bodies[j]&&project(bodies[j]);if(pt){ctx.beginPath();ctx.arc(...pt,6,0,2*Math.PI);ctx.fillStyle=colors[j];ctx.fill();ctx.strokeStyle='#071119';ctx.lineWidth=3;ctx.strokeText(names[j],pt[0],pt[1]-15);ctx.fillText(names[j],pt[0],pt[1]-15)}
+ }
+}
+function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()})}
+function sensor(e){
+ if(!active||!Number.isFinite(e.beta)||!Number.isFinite(e.gamma))return;
+ if(!(e.absolute||e.type==='deviceorientationabsolute')||!Number.isFinite(e.alpha))return;
+ pose={a:e.alpha,b:e.beta,g:e.gamma};if(stream)el('msg').textContent='';schedule()
+}
+function stop(){
+ token++;active=false;clearTimeout(poseTimer);window.removeEventListener('deviceorientationabsolute',sensor);window.removeEventListener('deviceorientation',sensor);
+ if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;pose=null;
+ el('start').hidden=false;el('start').disabled=false;el('switchCam').hidden=el('stop').hidden=true;el('msg').textContent='';draw()
+}
+async function start(wantFront=false){
+ stop();const mine=token;active=true;el('start').hidden=true;el('stop').hidden=false;
+ try{
+   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia)throw Error('Para activar la cámara, abre el HTML en Chrome desde una dirección HTTPS. El mapa funciona sin cámara.');
+   const O=window.DeviceOrientationEvent;
+   const permission=typeof O?.requestPermission==='function'?O.requestPermission(true).catch(()=> 'denied'):Promise.resolve('granted');
+   window.addEventListener('deviceorientationabsolute',sensor);window.addEventListener('deviceorientation',sensor);
+   const got=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:wantFront?'user':'environment'}}});
+   if(mine!==token){got.getTracks().forEach(t=>t.stop());return}
+   stream=got;const tr=got.getVideoTracks()[0];front=(tr.getSettings().facingMode||(wantFront?'user':'environment'))==='user';vid.srcObject=got;
+   tr.addEventListener('ended',()=>{if(mine===token){stop();el('msg').textContent='La cámara se desconectó. Puedes volver a activarla.'}});
+   await vid.play();if(mine!==token)return;el('switchCam').hidden=false;
+   if(!pose)el('msg').textContent='Esperando una lectura de brújula con referencia al norte…';draw();
+   const status=await permission;if(mine!==token)return;
+   function fallback(){if(!pose&&mine===token){stop();el('msg').textContent='Brújula absoluta sin lectura. Puedes planear en el mapa o revisar los permisos de sensores y reintentar.'}}
+   if(status!=='granted')fallback();else poseTimer=setTimeout(fallback,8000)
+ }catch(e){if(mine!==token)return;stop();el('msg').textContent=e.name==='NotAllowedError'?'Chrome no obtuvo permiso. Revisa el permiso de cámara y abre el archivo fuera de la vista previa, en un contexto HTTPS.':e.name==='NotReadableError'?'La cámara está ocupada. Cierra la otra aplicación y vuelve a intentarlo.':e.name==='NotFoundError'?'No hay una cámara disponible. Puedes usar el mapa.':e.message}
+}
+el('start').onclick=()=>start();el('stop').onclick=stop;el('switchCam').onclick=()=>start(!front);
+el('gps').onclick=()=>{
+ if(!navigator.geolocation){el('locmsg').textContent='Escribe las coordenadas del lugar de la toma.';return}
+ el('gps').disabled=true;el('locmsg').textContent='Obteniendo ubicación…';
+ navigator.geolocation.getCurrentPosition(p=>{el('gps').disabled=false;el('lat').value=p.coords.latitude.toFixed(6);el('lon').value=p.coords.longitude.toFixed(6);el('locmsg').textContent='Ubicación del teléfono · precisión aproximada de '+Math.round(p.coords.accuracy)+' m.';update()},()=>{el('gps').disabled=false;el('locmsg').textContent='No se obtuvo la ubicación. Puedes ingresar las coordenadas manualmente.'},{enableHighAccuracy:true,timeout:15000})
+};
+el('timeline').oninput=()=>{
+ const minutes=Number(el('timeline').value),day=el('when').value.split('T')[0];
+ if(!day)return;
+ el('when').value=day+'T'+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');update()
+};
+el('now').onclick=now;el('when').oninput=update;
+for(const id of ['lat','lon'])el(id).oninput=()=>{el('locmsg').textContent='Coordenadas manuales.';update()};
+for(const id of ['offset','fov'])el(id).oninput=draw;
+el('save').onclick=()=>{
+ const stamp=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+ const event=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Foto de Astros//ES','BEGIN:VEVENT','UID:'+Date.now()+'-'+Math.random().toString(36).slice(2)+'@cielodecampo.local','DTSTAMP:'+stamp(new Date()),'DTSTART:'+stamp(selected),'SUMMARY:Fotografía de la Luna y el Sol','GEO:'+el('lat').value+';'+el('lon').value,'DESCRIPTION:Sol '+bodies[0].az.toFixed(1)+' / '+bodies[0].alt.toFixed(1)+' grados (azimut / altura).\\nLuna '+bodies[1].az.toFixed(1)+' / '+bodies[1].alt.toFixed(1)+' grados.','END:VEVENT','END:VCALENDAR',''].join('\r\n');
+ const url=URL.createObjectURL(new Blob([event],{type:'text/calendar;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='Toma-fotografica.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000)
+};
+window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop()});window.addEventListener('resize',schedule);new ResizeObserver(schedule).observe(cvs);now();
+</script></body></html>
